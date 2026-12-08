@@ -157,17 +157,9 @@ $(document).ready(function () {
 
     // Switch between light and dark mode
     $('#dark-mode-toggle').click(function () {
-
-        gbRequest('GET', '/toggle_theme').then(resp => {
-            if (resp.ok) {
-                location.reload();
-            } else {
-                const errorData = resp.json();
-                throw new Error(errorData.detail || defaultAPIError);
-            }
-        }).catch(function (e) {
-            logException(e);
-        });
+        themeTarget = !themeTarget;
+        switchThemeAnimated(this);
+        saveTheme(this);
     });
 
     $('.modal-close').click(function () {
@@ -388,12 +380,70 @@ function setupFormSheetDrag() {
     });
 }
 
+let themeTarget = isOppositeTheme();
+let themeSaved = themeTarget;
+let themeSaving = false;
+
 function isOppositeTheme() {
     return document.documentElement.classList.contains('theme-opposite');
 }
 
 function isDarkTheme() {
     return window.matchMedia('(prefers-color-scheme: dark)').matches !== isOppositeTheme();
+}
+
+function setOppositeTheme(opposite) {
+    document.documentElement.classList.toggle('theme-opposite', opposite);
+    $('#dark-mode-toggle').attr('data-modeset', opposite ? 'opposite' : '');
+    $(document).trigger('gb:themechange');
+}
+
+async function saveTheme(toggle) {
+    if (themeSaving)
+        return;
+
+    themeSaving = true;
+    try {
+        while (themeSaved !== themeTarget) {
+            const opposite = themeTarget;
+            const resp = await gbRequest('GET', '/toggle_theme?opposite=' + opposite);
+            if (!resp.ok)
+                throw new Error(defaultAPIError);
+            themeSaved = opposite;
+        }
+    } catch (e) {
+        themeTarget = themeSaved;
+        switchThemeAnimated(toggle);
+        logException(e);
+    } finally {
+        themeSaving = false;
+    }
+}
+
+function switchThemeAnimated(toggle) {
+    const apply = () => setOppositeTheme(themeTarget);
+
+    if (reducedMotion.matches) {
+        apply();
+        return;
+    }
+
+    $(toggle).removeClass('is-switching');
+    void toggle.offsetWidth;
+    $(toggle).addClass('is-switching');
+    clearTimeout(toggle.switchingTimer);
+    toggle.switchingTimer = setTimeout(() => $(toggle).removeClass('is-switching'), 400);
+
+    if (typeof document.startViewTransition === 'function') {
+        document.startViewTransition(apply);
+        return;
+    }
+
+    const root = document.documentElement;
+    root.classList.add('theme-transition');
+    apply();
+    clearTimeout(toggle.fadeTimer);
+    toggle.fadeTimer = setTimeout(() => root.classList.remove('theme-transition'), 350);
 }
 
 function closeModals() {

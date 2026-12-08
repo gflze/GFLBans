@@ -170,3 +170,11 @@ function applyChartTheme(options) {
         axis.ticks.color = text;
     }
 }
+
+$(document).on('gb:themechange', function () {
+    if (!window.gbGraph)
+        return;
+
+    applyChartTheme(window.gbGraph.options);
+    window.gbGraph.update();
+});
