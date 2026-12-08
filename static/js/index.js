@@ -2,23 +2,24 @@ const chartOpts = {
     type: 'line',
     data: {},
     options: {
-        legend: {
-            display: true,
-            labels: {
-
+        elements: {
+            line: {
+                tension: 0.4
+            }
+        },
+        plugins: {
+            legend: {
+                display: true,
+                labels: {}
             }
         },
         scales: {
-            xAxes: [
-                {
-                    gridLines: {}
-                }
-            ],
-            yAxes: [
-                {
-                    gridLines: {}
-                }
-            ]
+            x: {
+                grid: {}
+            },
+            y: {
+                grid: {}
+            }
         }
     }
 };
@@ -139,9 +140,9 @@ $(document).ready(function () {
                             && (getMeta('theme-opposite') === 'True'))
                     )
                 ) {
-                    chartOpts.options.legend.labels.fontColor = '#FFFFFF';
-                    chartOpts.options.scales.xAxes[0].gridLines.color = 'rgba(255, 255, 255, 0.1)';
-                    chartOpts.options.scales.yAxes[0].gridLines.color = 'rgba(255, 255, 255, 0.1)';
+                    chartOpts.options.plugins.legend.labels.color = '#FFFFFF';
+                    chartOpts.options.scales.x.grid.color = 'rgba(255, 255, 255, 0.1)';
+                    chartOpts.options.scales.y.grid.color = 'rgba(255, 255, 255, 0.1)';
                 }
 
                 console.log(chartOpts);
