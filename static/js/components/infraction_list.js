@@ -519,11 +519,8 @@ function getTimeRemainingTexts(infraction) {
             return {desktop: 'Removed', tablet: 'Removed', phone: 'Removed'};
         }
 
-        return {
-            desktop: 'Removed (' + capitalize(moment.duration(original).humanize()) + ')',
-            tablet: 'Removed · ' + humanizeDuration(original),
-            phone: 'Removed'
-        };
+        const full = 'Removed (' + capitalize(moment.duration(original).humanize()) + ')';
+        return {desktop: full, tablet: full, phone: 'Removed'};
     } else if (infraction['flags'] & INFRACTION.SESSION) {
         return {desktop: 'Session', tablet: 'Session', phone: 'Session'};
     } else if (infraction['flags'] & INFRACTION.PERMANENT) {
@@ -553,11 +550,11 @@ function getTimeRemainingTexts(infraction) {
             tablet: capitalize(humanizeDuration(remaining)) + ' left',
             phone: shortenDuration(remaining) + ' left'
         };
+    } else if (original <= 0) {
+        return {desktop: 'Expired', tablet: 'Expired', phone: 'Expired'};
     } else {
-        return {
-            desktop: 'Expired (' + capitalize(moment.duration(original).humanize()) + ')',
-            tablet: 'Expired · ' + humanizeDuration(original),
-            phone: 'Expired'
-        };
+        // Phone drops "Expired", the icon and colour already show it
+        const full = 'Expired (' + capitalize(moment.duration(original).humanize()) + ')';
+        return {desktop: full, tablet: full, phone: capitalize(humanizeDuration(original))};
     }
 }
