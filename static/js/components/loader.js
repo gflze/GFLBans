@@ -7,5 +7,5 @@ function setLoading() {
 
 function unsetLoading() {
     $('#loadingModal').removeClass('is-active');
-    $('#htmlRoot').removeClass('is-clipped');
+    updateScrollLock();
 }
