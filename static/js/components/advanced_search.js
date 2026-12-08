@@ -211,10 +211,6 @@ function resetSearchModal() {
 function loadUrlParams() {
     const getParams = new URLSearchParams(window.location.search);
 
-    // Quick search
-    if (urlParams.has('search'))
-        $('#navbarContents [action="/infractions"] input').val(urlParams.get('search'));
-
     // User
     if ($('#search-user-vpn-check').length && urlParams.has('is_vpn'))
         $('#search-user-vpn-check').trigger('click');

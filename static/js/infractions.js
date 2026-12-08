@@ -132,6 +132,10 @@ function isSearch() {
 $(document).ready(function () {
     const start = new Date().getTime();
 
+    // Quick search
+    if (urlParams.has('search'))
+        $('#navbarContents input[name="search"]').val(urlParams.get('search'));
+
     setLoading();
 
     let page = 1;
