@@ -24,10 +24,12 @@
     background: transparent;
     position: absolute;
     left: -30px;
+    color: var(--text-primary);
 }
 
 .chat-message-hammer:hover {
     background: transparent;
+    color: var(--background-accent-primary);
 }
 
 .columns > .column > div {
