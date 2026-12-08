@@ -100,6 +100,18 @@ let reachedEnd = false;
 let isLoading = false;
 const LOGS_LIMIT = 50;
 
+// Load more logs if the table body doesn't overflow yet, so it can be scrolled
+function FillLogsIfNeeded() {
+    const bodyEl = $('#logs-table-body').get(0);
+
+    // The table is hidden on narrow screens, where it has no height and would never overflow
+    if (reachedEnd || bodyEl.clientHeight === 0)
+        return;
+
+    if (bodyEl.scrollHeight <= bodyEl.clientHeight)
+        LoadNewLogs(true);
+}
+
 function ResetAndLoadLogs(el) {
     currentOffset = 0;
     reachedEnd = false;
@@ -122,6 +134,9 @@ $(document).ready(function () {
             LoadNewLogs(true);
         }
     });
+
+    // Fill the table once it becomes visible or grows, e.g. when widening the window past the mobile breakpoint
+    $(window).on('resize', FillLogsIfNeeded);
 });
 
 async function LoadAdminList() {
@@ -287,15 +302,7 @@ function LoadNewLogs(append = false) {
                 unsetLoading();
                 isLoading = false;
 
-                function isScrollableDown(el) {
-                    return el.scrollHeight > el.clientHeight;
-                }
-
-                // ✅ Check if we need to load more because content doesn't overflow yet
-                const bodyEl = $('#logs-table-body').get(0);
-                if (!reachedEnd && !isScrollableDown(bodyEl)) {
-                    LoadNewLogs(true);
-                }
+                FillLogsIfNeeded();
             }
 
             if (dur > 0)
