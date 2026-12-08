@@ -388,6 +388,14 @@ function setupFormSheetDrag() {
     });
 }
 
+function isOppositeTheme() {
+    return document.documentElement.classList.contains('theme-opposite');
+}
+
+function isDarkTheme() {
+    return window.matchMedia('(prefers-color-scheme: dark)').matches !== isOppositeTheme();
+}
+
 function closeModals() {
     $('.modal').removeClass('is-active');
     updateScrollLock();
