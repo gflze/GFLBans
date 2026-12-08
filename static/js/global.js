@@ -189,7 +189,7 @@ function setNavbarMenuOpen(open) {
 
     burger.toggleClass('is-active', open).attr('aria-expanded', open);
     menu.toggleClass('is-active', open);
-    $('#htmlRoot').toggleClass('is-clipped', open || $('.modal.is-active').length > 0);
+    updateScrollLock();
 
     if (open && !wasOpen)
         $('.navbar-drawer-close').trigger('focus');
@@ -263,7 +263,13 @@ function setupNavbarDrawerSwipe() {
 
 function closeModals() {
     $('.modal').removeClass('is-active');
-    $('#htmlRoot').removeClass('is-clipped');
+    updateScrollLock();
+}
+
+// Keep the page scroll locked while the mobile navbar drawer or any modal is open
+function updateScrollLock() {
+    const locked = $('.navbar-menu.is-active').length > 0 || $('.modal.is-active').length > 0;
+    $('#htmlRoot').toggleClass('is-clipped', locked);
 }
 
 // Utility function to get a meta attribute
