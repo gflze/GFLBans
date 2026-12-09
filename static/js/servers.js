@@ -81,7 +81,7 @@ function addServer(server_hostname, ip, map, mod, os, player_text='0/0', id, is_
     // The mod
 
     const mod_icon_container = document.createElement('span');
-    mod_icon_container.classList.add('icon-text', 'server-icon-child');
+    mod_icon_container.classList.add('server-icon-child');
     const mod_icon_sc = document.createElement('span');
     mod_icon_sc.classList.add('icon', 'img-mod-icon-sc');
     const mod_icon = document.createElement('img');
@@ -97,7 +97,7 @@ function addServer(server_hostname, ip, map, mod, os, player_text='0/0', id, is_
 
     if (os === 'linux' || os === 'windows' || os === 'apple' || os === 'freebsd') {
         const os_icon_container = document.createElement('span');
-        os_icon_container.classList.add('icon-text', 'server-icon-child');
+        os_icon_container.classList.add('server-icon-child');
         const os_icon_sc = document.createElement('span');
         os_icon_sc.classList.add('icon');
         const os_icon = document.createElement('i');
@@ -111,7 +111,7 @@ function addServer(server_hostname, ip, map, mod, os, player_text='0/0', id, is_
 
     if (is_locked) {
         const lock_icon_c = document.createElement('span');
-        lock_icon_c.classList.add('icon-text', 'server-icon-child');
+        lock_icon_c.classList.add('server-icon-child');
         const lock_icon_sc = document.createElement('span');
         lock_icon_sc.classList.add('icon');
         const lock_icon = document.createElement('i');
