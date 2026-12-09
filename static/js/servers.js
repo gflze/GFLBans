@@ -172,27 +172,29 @@ function serverDetails(server_id, mod, map, hostname, ip) {
 
     setLoading();
 
-    gbRequest('GET', '/api/server/' + server_id + '/players').then(resp => {
-        if (resp.ok) {
-            resp.json().then(data => {
-
-                unsetLoading();
-
-                const dur = 200 - ((new Date().getTime() - start));
-
-                if (dur > 0) {
-                    setTimeout(() => {
-                        showServerModal(mod, map, hostname, ip, data, server_id);
-                    }, dur);
-                } else {
-                    showServerModal(mod, map, hostname, ip, data, server_id);
-                }
-            });
-        } else {
-            const errorData = resp.json();
-            throw Error(errorData.detail || defaultAPIError);
+    gbRequest('GET', '/api/server/' + server_id + '/players').then(async resp => {
+        if (!resp.ok) {
+            const errorData = await resp.json().catch(() => ({}));
+            throw new Error(errorData.detail || defaultAPIError);
         }
-    }).catch(logException);
+
+        const data = await resp.json();
+
+        // Keep the loader up for at least 200 ms to reduce flicker. showServerModal() hides it via closeModals(),
+        // so the loader and server modal swap in one step and the scroll lock is never released in between.
+        const dur = 200 - ((new Date()).getTime() - start);
+
+        if (dur > 0) {
+            setTimeout(() => {
+                showServerModal(mod, map, hostname, ip, data, server_id);
+            }, dur);
+        } else {
+            showServerModal(mod, map, hostname, ip, data, server_id);
+        }
+    }).catch(e => {
+        unsetLoading();
+        logException(e);
+    });
 }
 
 function showServerModal(mod, map, hostname, ip, players, id) {
