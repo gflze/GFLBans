@@ -1553,6 +1553,20 @@ img {
     color: var(--text-placeholder);
 }
 
+.form-sheet .file-label:hover .file-name,
+.form-sheet .file-label:active .file-name {
+    border-color: var(--background-tertiary);
+}
+
+.form-sheet .file-label:has(> .file-input:focus-visible) .file-cta,
+.form-sheet .file-label:has(> .file-input:focus-visible) .file-name {
+    border-color: var(--background-accent-primary);
+}
+
+.form-sheet .file-label:has(> .file-input:focus-visible) .file-cta {
+    border-right-color: var(--background-tertiary);
+}
+
 .chatlog-quote {
     margin: 0;
     padding: 0.75rem 1rem;

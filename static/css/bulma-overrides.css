@@ -79,6 +79,11 @@ a:hover {
     border: 1px solid var(--background-tertiary);
 }
 
+.select:not(.is-multiple):not(.is-loading)::after,
+.select:not(.is-multiple):not(.is-loading):hover::after {
+    border-color: var(--background-accent-primary);
+}
+
 .input[disabled],
 .select select[disabled] {
     border-color: transparent;
