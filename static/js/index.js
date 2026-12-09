@@ -15,10 +15,12 @@ const chartOpts = {
         },
         scales: {
             x: {
-                grid: {}
+                grid: {},
+                ticks: {}
             },
             y: {
-                grid: {}
+                grid: {},
+                ticks: {}
             }
         }
     }
@@ -131,19 +133,7 @@ $(document).ready(function () {
                     chartOpts.data.datasets[7].data.push(decoded.history[labels[i]].total);
                 }
 
-                if (
-                    window.matchMedia
-                    && (
-                        (window.matchMedia('(prefers-color-scheme: dark)').matches
-                            && !(getMeta('theme-opposite') === 'True'))
-                        || (!window.matchMedia('(prefers-color-scheme: dark)').matches
-                            && (getMeta('theme-opposite') === 'True'))
-                    )
-                ) {
-                    chartOpts.options.plugins.legend.labels.color = '#FFFFFF';
-                    chartOpts.options.scales.x.grid.color = 'rgba(255, 255, 255, 0.1)';
-                    chartOpts.options.scales.y.grid.color = 'rgba(255, 255, 255, 0.1)';
-                }
+                applyChartTheme(chartOpts.options);
 
                 console.log(chartOpts);
 
@@ -168,4 +158,23 @@ $(document).ready(function () {
     }).catch(function (e) {
         logException(e);
     });
+});
+
+function applyChartTheme(options) {
+    const dark = isDarkTheme();
+    const text = dark ? '#DBDBDB' : '#666';
+
+    options.plugins.legend.labels.color = dark ? '#FFFFFF' : '#666';
+    for (const axis of [options.scales.x, options.scales.y]) {
+        axis.grid.color = dark ? 'rgba(255, 255, 255, 0.1)' : 'rgba(0, 0, 0, 0.1)';
+        axis.ticks.color = text;
+    }
+}
+
+$(document).on('gb:themechange', function () {
+    if (!window.gbGraph)
+        return;
+
+    applyChartTheme(window.gbGraph.options);
+    window.gbGraph.update();
 });
