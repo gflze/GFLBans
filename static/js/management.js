@@ -35,6 +35,7 @@ perms2name[PERMISSION.SKIP_IMMUNITY] = 'Overrides Immunity';
 perms2name[PERMISSION.RPC_KICK] = 'RPC Kick';
 perms2name[PERMISSION.ASSIGN_TO_SERVER] = 'Assign an Infraction to a Specific Server';
 perms2name[PERMISSION.MANAGE_MAP_ICONS] = 'Upload and Delete Map Icons';
+perms2name[PERMISSION.VIEW_IP_LINKS] = 'View IP Links';
 
 $(document).ready(function () {
     const start = new Date().getTime();

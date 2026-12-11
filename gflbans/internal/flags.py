@@ -29,8 +29,9 @@ PERMISSION_SKIP_IMMUNITY            = 1 << 25  # Overrides immunity
 PERMISSION_RPC_KICK                 = 1 << 26
 PERMISSION_ASSIGN_TO_SERVER         = 1 << 27  # Assign an infraction to a specific server
 PERMISSION_MANAGE_MAP_ICONS         = 1 << 28  # Upload and delete map icons
+PERMISSION_VIEW_IP_LINKS            = 1 << 29  # View player <-> IP links (includes the IP addresses themselves)
 
-# Can't just do (1 << 29) - 1 due to deprecated permissions in the middle
+# Can't just do (1 << 30) - 1 due to deprecated permissions in the middle
 ALL_PERMISSIONS = (
     PERMISSION_LOGIN
     | PERMISSION_COMMENT
@@ -59,6 +60,7 @@ ALL_PERMISSIONS = (
     | PERMISSION_RPC_KICK
     | PERMISSION_ASSIGN_TO_SERVER
     | PERMISSION_MANAGE_MAP_ICONS
+    | PERMISSION_VIEW_IP_LINKS
 )
 
 # This isn't a permission node, but a hard coded value for what may be done by a server acting as system
@@ -117,6 +119,7 @@ name2perms = {
     'Assign an Infraction to a Specific Server': PERMISSION_ASSIGN_TO_SERVER,
     'Upload and Delete Map Icons': PERMISSION_MANAGE_MAP_ICONS,
     'Restrict Map Items':        PERMISSION_BLOCK_ITEMS,
+    'View IP Links':             PERMISSION_VIEW_IP_LINKS,
 }
 
 # INFRACTION FLAGS
@@ -125,7 +128,7 @@ INFRACTION_SYSTEM               = 1 << 0   # Created by SYSTEM
 INFRACTION_GLOBAL               = 1 << 1   # The ban applies to all servers except those ignoring globals
 # INFRACTION_SUPER_GLOBAL       = 1 << 2   # DEPRECATED
 INFRACTION_PERMANENT            = 1 << 3   # The ban does not expire
-INFRACTION_VPN                  = 1 << 4   # The IP associated with the ban is likely a VPN (Doesn't show up in check by ip)
+INFRACTION_VPN                  = 1 << 4   # The infraction's IP is likely a VPN. Never stored, computed from ip_info on output
 INFRACTION_WEB                  = 1 << 5   # The infraction was created via the web panel (thus has no server associated with it)
 INFRACTION_REMOVED              = 1 << 6   # The ban was removed by an admin. It still appears, but is not active
 INFRACTION_VOICE_BLOCK          = 1 << 7   # The player may not speak in game

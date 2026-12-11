@@ -106,6 +106,16 @@ async def gflbans_init(app):
         await app.state.db[MONGO_DB].vpns.create_index([('added_on', ASCENDING)])
         await app.state.db[MONGO_DB].vpns.create_index([('payload', ASCENDING)], unique=True)
 
+        # Player <-> IP links and per IP info
+        await app.state.db[MONGO_DB].player_ips.create_index(
+            [('gs_service', ASCENDING), ('gs_id', ASCENDING), ('ip', ASCENDING)], unique=True
+        )
+        await app.state.db[MONGO_DB].player_ips.create_index([('gs_id', ASCENDING), ('last_seen', DESCENDING)])
+        await app.state.db[MONGO_DB].player_ips.create_index([('ip', ASCENDING)])
+        await app.state.db[MONGO_DB].ip_info.create_index([('ip', ASCENDING)], unique=True)
+        await app.state.db[MONGO_DB].ip_info.create_index([('vpn', ASCENDING)])
+        await app.state.db[MONGO_DB].ip_info.create_index([('vpn_checked', ASCENDING)])
+
         # Tasks
         await app.state.db[MONGO_DB].tasks.create_index([('run_at', ASCENDING)], background=True)
 

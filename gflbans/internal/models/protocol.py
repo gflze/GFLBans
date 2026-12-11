@@ -169,6 +169,8 @@ class CreateInfraction(BaseModel):
     server: Optional[str] = None  # Override the server
     allow_normalize: bool = False  # Attempt to convert steamid to steamid64, etc
     import_mode: bool = False  # skip check of admin perms and just use perms of api key/server
+    # If no IP is given, attach the player's most recently seen IP (if any) without revealing it to the caller
+    use_last_known_ip: bool = False
 
     @model_validator(mode='before')
     @classmethod
@@ -198,6 +200,7 @@ class CreateInfractionFromChatLog(BaseModel):
     auto_duration: bool = False
     playtime_based: bool = False
     permanent: bool = False
+    use_last_known_ip: bool = True  # Attach the player's most recently seen IP
 
 
 class RemoveInfractionsOfPlayer(BaseModel):
@@ -243,7 +246,6 @@ class ModifyInfraction(BaseModel):
     # Other flag stuff
     punishments: Optional[List[constr(pattern=valid_types_regex)]] = None
     scope: Optional[constr(pattern=r'^(server|global)$')] = None
-    vpn: Optional[bool] = None  # Set whether or not this is a VPN IP
 
     @model_validator(mode='before')
     @classmethod
@@ -611,3 +613,70 @@ class GetAuditLogs(BaseModel):
 class GetAuditLogsReply(BaseModel):
     results: List[AuditLog]
     total_matched: int = 0
+
+
+# IP link APIs
+
+
+class IPLookup(BaseModel):
+    gs_service: str = 'steam'
+    gs_id: Optional[constr(min_length=1, max_length=256)] = None
+    ip: Optional[constr(min_length=1, max_length=15)] = None
+    depth: conint(ge=0, le=4) = 2  # Hops beyond the direct links to include in the transitive results
+    limit: conint(gt=0, le=2000) = 500  # Max transitive nodes (players + IPs) to return
+
+
+class IPLinkedPlayer(BaseModel):
+    gs_service: str
+    gs_id: str
+    gs_name: Optional[str] = None
+    gs_avatar_url: Optional[str] = None
+    first_seen: Optional[float] = None
+    last_seen: Optional[float] = None
+    distance: int = 1  # 1 = directly linked to the lookup target
+    via: Optional[str] = None  # The IP this player was reached through (transitive only)
+
+
+class IPLinkedAddress(BaseModel):
+    ip: str
+    vpn: Optional[int] = None  # VPN_NO = 0, VPN_YES = 1, VPN_DUBIOUS = 2, None if never checked
+    banned: bool = False  # An active ban targets this IP
+    first_seen: Optional[float] = None
+    last_seen: Optional[float] = None
+    distance: int = 1
+    via: Optional[str] = None  # The player ID this IP was reached through (transitive only)
+
+
+class IPLookupReply(BaseModel):
+    target_type: constr(pattern=r'^(player|ip)$')
+    target: str  # Normalized Steam ID64 or IP
+    target_vpn: Optional[int] = None  # Only set for IP lookups
+    direct_players: List[IPLinkedPlayer] = []
+    direct_ips: List[IPLinkedAddress] = []
+    transitive_players: List[IPLinkedPlayer] = []
+    transitive_ips: List[IPLinkedAddress] = []
+    truncated: bool = False  # The transitive results hit the node limit
+
+
+class IPBanSpray(BaseModel):
+    # Bans every unbanned IP directly linked to this player. The bans are always global web infractions.
+    player: PlayerObjNoIp
+    reason: constr(min_length=1, max_length=100)
+    duration: Optional[PositiveInt] = None
+    permanent: bool = False
+
+    @model_validator(mode='after')
+    def check_duration(self):
+        if not self.permanent and self.duration is None:
+            raise ValueError('Either a duration or permanent must be given')
+        return self
+
+
+class IPBanSpraySkipped(BaseModel):
+    ip: str
+    reason: str
+
+
+class IPBanSprayReply(BaseModel):
+    banned: List[str] = []
+    skipped: List[IPBanSpraySkipped] = []

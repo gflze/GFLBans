@@ -23,7 +23,7 @@ class DChatLog(DBase):
 
     created: float
     server: ObjectId
-    user: Optional[DUserIP] = None
+    user: Optional[DUser] = None  # IPs are tracked as player <-> IP links instead (player_ips)
     content: str
 
 

@@ -21,7 +21,6 @@ from gflbans.internal.flags import (
     PERMISSION_LOGIN,
     PERMISSION_MANAGE_SERVERS,
     PERMISSION_VIEW_CHAT_LOGS,
-    PERMISSION_VIEW_IP_ADDR,
 )
 from gflbans.internal.log import logger
 from gflbans.internal.models.api import FileInfo, MessageLog, PlayerObj, Server, ServerInternal
@@ -444,25 +443,10 @@ async def get_chat_logs(
             pagination_filter = {'created': {'$gt': query.created_before}}
 
     # Build user filter
+    # Chat logs don't store IPs, players are only matched by their game ID
     user_filter = None
-    if query.user:
-        if (
-            query.user.gs_id is not None
-            and query.user.gs_service is not None
-            and auth.permissions & PERMISSION_VIEW_IP_ADDR == PERMISSION_VIEW_IP_ADDR
-            and query.user.ip is not None
-        ):
-            user_filter = {
-                '$or': [
-                    {'user.ip': query.user.ip},
-                    {'$and': [{'user.gs_service': query.user.gs_service}, {'user.gs_id': query.user.gs_id}]},
-                ]
-            }
-        else:
-            if query.user.gs_id is not None and query.user.gs_service is not None:
-                user_filter = {'$and': [{'user.gs_service': query.user.gs_service}, {'user.gs_id': query.user.gs_id}]}
-            elif auth.permissions & PERMISSION_VIEW_IP_ADDR == PERMISSION_VIEW_IP_ADDR and query.user.ip is not None:
-                user_filter = {'user.ip': query.user.ip}
+    if query.user and query.user.gs_id is not None and query.user.gs_service is not None:
+        user_filter = {'$and': [{'user.gs_service': query.user.gs_service}, {'user.gs_id': query.user.gs_id}]}
 
     # Build search filter
     search_filter = None
@@ -504,19 +488,7 @@ async def get_chat_logs(
     elif len(all_filters) == 1:
         filter_query.update(all_filters[0])
 
-    ip_projection = {}
-    if auth.permissions & PERMISSION_VIEW_IP_ADDR != PERMISSION_VIEW_IP_ADDR:
-        ip_projection['user.ip'] = 0
-
-    cursor = (
-        request.app.state.db[MONGO_DB]
-        .chat_logs.find(
-            filter_query,
-            projection=ip_projection,
-        )
-        .sort('created', sort_dir)
-        .limit(query.limit)
-    )
+    cursor = request.app.state.db[MONGO_DB].chat_logs.find(filter_query).sort('created', sort_dir).limit(query.limit)
 
     messages = await cursor.to_list(length=query.limit)
 

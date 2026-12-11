@@ -1238,6 +1238,18 @@ img {
     border-color: transparent;
 }
 
+/* Bulma's focus/active styles darken the text and add a blue ring, which sticks around after clicking */
+.button.is-accent:focus,
+.button.is-accent:active {
+    color: #fff;
+    box-shadow: none;
+}
+
+.button.is-accent:focus-visible {
+    outline: 2px solid var(--background-accent-secondary);
+    outline-offset: 2px;
+}
+
 .edit-comment-text {
     width: 100%;
     max-width: 100%;
@@ -1520,6 +1532,11 @@ img {
 .form-pair > .input:has(+ .is-hidden),
 .form-pair > .is-hidden + .input {
     grid-column: 1 / -1;
+}
+
+/* Takes the IP field's place, so match its height to avoid the modal jumping when they swap */
+#useLastIpField {
+    min-height: 2.5em;
 }
 
 .form-hint {

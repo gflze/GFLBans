@@ -8,7 +8,9 @@ from bson import ObjectId
 from defusedxml import ElementTree
 from pymongo import MongoClient
 
+from gflbans.internal.asn import VPN_DUBIOUS, VPN_YES
 from gflbans.internal.config import MONGO_DB, MONGO_URI
+from gflbans.internal.database.ip import DIPInfo
 from gflbans.internal.errors import SearchError
 from gflbans.internal.flags import (
     INFRACTION_ADMIN_CHAT_BLOCK,
@@ -23,7 +25,6 @@ from gflbans.internal.flags import (
     INFRACTION_SESSION,
     INFRACTION_SYSTEM,
     INFRACTION_VOICE_BLOCK,
-    INFRACTION_VPN,
     INFRACTION_WEB,
 )
 from gflbans.internal.integrations.ips import ips_get_member_id_from_gsid
@@ -272,6 +273,15 @@ async def active_check(app, b: bool):
         }
 
 
+async def vpn_ip_check(app, b: bool):
+    # VPN state lives on the IP (ip_info), not the infraction
+    vpn_ips = await app.state.db[MONGO_DB][DIPInfo.__collection__].distinct(
+        'ip', {'vpn': {'$in': [VPN_YES, VPN_DUBIOUS]}}
+    )
+
+    return {'ip': {'$in': vpn_ips}} if b else {'ip': {'$nin': vpn_ips}}
+
+
 FIELD_MAP = {
     # Checks single mongodb document field
     'gs_service': ('user.gs_service', str),
@@ -287,11 +297,11 @@ FIELD_MAP = {
     'admin': ('computed', str, admin_name_to_mongo_ids),
     'is_expired': ('computed', bool, expiration_check),
     'is_active': ('computed', bool, active_check),
+    'is_vpn': ('computed', bool, vpn_ip_check),
     # Bitflag checks for 'flags' field in mongodb documents
     'is_system': ('bitflag', bool, INFRACTION_SYSTEM),
     'is_global': ('bitflag', bool, INFRACTION_GLOBAL),
     'is_permanent': ('bitflag', bool, INFRACTION_PERMANENT),
-    'is_vpn': ('bitflag', bool, INFRACTION_VPN),
     'is_web': ('bitflag', bool, INFRACTION_WEB),
     'is_removed': ('bitflag', bool, INFRACTION_REMOVED),
     'is_voice': ('bitflag', bool, INFRACTION_VOICE_BLOCK),

@@ -11,11 +11,13 @@ from pydantic import NonNegativeInt
 from pymongo.asynchronous.database import AsyncDatabase
 from redis.exceptions import RedisError
 
+from gflbans.internal.asn import VPN_DUBIOUS, VPN_YES
 from gflbans.internal.config import MONGO_DB, ROOT_USER
 from gflbans.internal.constants import NOT_AUTHED_USER
 from gflbans.internal.database.common import DFile
 from gflbans.internal.database.dadmin import DAdmin
 from gflbans.internal.database.infraction import DComment, DInfraction, DUser
+from gflbans.internal.database.ip import get_vpn_state
 from gflbans.internal.flags import (
     ALL_PERMISSIONS,
     INFRACTION_PERMANENT,
@@ -201,16 +203,39 @@ def as_player(user: Optional[DUser], ip: Optional[str], include_ip: bool = True)
     return PlayerObj(**pos.model_dump(), **pf)
 
 
+_LOOKUP_VPN = object()
+
+
+def vpn_flag(vpn_state: Optional[int]) -> int:
+    return INFRACTION_VPN if vpn_state in (VPN_YES, VPN_DUBIOUS) else 0
+
+
 async def as_infraction(
-    app, infraction: DInfraction, include_ip=True, exclude_private=False, include_vpn=True, load_fast=False
+    app,
+    infraction: DInfraction,
+    include_ip=True,
+    exclude_private=False,
+    include_vpn=True,
+    load_fast=False,
+    vpn_state=_LOOKUP_VPN,
 ) -> Infraction:
+    # VPN state belongs to the IP rather than the infraction. List endpoints prefetch it with get_vpn_states and pass
+    # it in, otherwise it is looked up here
+    flags = infraction.flags & ~INFRACTION_VPN
+
+    if include_vpn and infraction.ip:
+        if vpn_state is _LOOKUP_VPN:
+            vpn_state = await get_vpn_state(app.state.db[MONGO_DB], infraction.ip)
+
+        flags |= vpn_flag(vpn_state)
+
     # Counts are always included, but load_fast skips rendering the full comments and files
     visible_comments = [c for c in infraction.comments if not (exclude_private and c.private)]
     visible_files = [f for f in infraction.files if not (exclude_private and f.private)]
 
     return Infraction(
         id=str_id(infraction.id),
-        flags=infraction.flags if include_vpn else infraction.flags & ~INFRACTION_VPN,
+        flags=flags,
         comments=[] if load_fast else await as_comments(app, visible_comments, exclude_priv=False),
         files=[] if load_fast else await as_files(app, visible_files, exclude_priv=False),
         comment_count=len(visible_comments),

@@ -14,11 +14,21 @@ from pydantic import NonNegativeInt, PositiveInt
 from gflbans.api_util import construct_ci_resp
 from gflbans.internal.asn import VPN_DUBIOUS, VPN_YES, check_vpn
 from gflbans.internal.avatar import process_avatar
-from gflbans.internal.config import BRANDING, COMMUNITY_ICON, GFLBANS_ICON, GLOBAL_INFRACTION_WEBHOOK, HOST, MONGO_DB
+from gflbans.internal.config import (
+    BRANDING,
+    COMMUNITY_ICON,
+    GFLBANS_ICON,
+    GLOBAL_INFRACTION_WEBHOOK,
+    HOST,
+    IP_INHERIT_WEBHOOK,
+    IPHUB_CACHE_TIME,
+    MONGO_DB,
+)
 from gflbans.internal.constants import GB_VERSION, SERVER_KEY
 from gflbans.internal.database.admin import Admin
 from gflbans.internal.database.common import DFile
 from gflbans.internal.database.infraction import DInfraction, DUser, build_query_dict
+from gflbans.internal.database.ip import DIPInfo
 from gflbans.internal.database.rpc import DRPCPlayerUpdated
 from gflbans.internal.database.server import DServer
 from gflbans.internal.database.task import DTask
@@ -37,7 +47,6 @@ from gflbans.internal.flags import (
     INFRACTION_SESSION,
     INFRACTION_SYSTEM,
     INFRACTION_VOICE_BLOCK,
-    INFRACTION_VPN,
     INFRACTION_WEB,
     PERMISSION_CREATE_INFRACTION,
     PERMISSION_IMMUNE,
@@ -162,38 +171,74 @@ async def get_user_data(
         raise
 
 
-async def get_vpn_data(app, infraction_id: ObjectId, reschedule_on_fail=False):
+async def store_vpn_state(app, ip: str, vpn_state: int):
+    await app.state.db[MONGO_DB][DIPInfo.__collection__].update_one(
+        {'ip': ip},
+        {'$set': {'vpn': vpn_state, 'vpn_checked': datetime.now(tz=UTC).timestamp()}},
+        upsert=True,
+    )
+
+
+async def refresh_ip_vpn(app, ip: str, reschedule_on_fail=False):
+    # Retrying can never succeed for a malformed IP, so bail out without raising (and rescheduling)
+    if not is_valid_ipv4(ip):
+        logger.warning(f'Skipping refresh_ip_vpn, invalid IP address {ip!r}.')
+        return
+
     try:
-        dinf = await DInfraction.from_id(app.state.db[MONGO_DB], infraction_id)
-
-        if dinf is None:
-            logger.warning(f'Tried to get_vpn_data for {str(infraction_id)}, but no such document exists.')
-            return
-
-        assert dinf.ip is not None
-
-        # Retrying can never succeed for a malformed IP, so bail out without raising (and rescheduling)
-        if not is_valid_ipv4(dinf.ip):
-            logger.warning(f'Skipping get_vpn_data for {str(infraction_id)}, invalid IP address {dinf.ip!r}.')
-            return
-
-        vpn_state = await check_vpn(app, dinf.ip)
+        vpn_state = await check_vpn(app, ip)
 
         if vpn_state == VPN_YES or vpn_state == VPN_DUBIOUS:
-            logger.info(f'{dinf.ip} is a vpn or suspicious IP address.')
+            logger.info(f'{ip} is a vpn or suspicious IP address.')
 
-            await dinf.add_bit_flag(app.state.db[MONGO_DB], 'flags', INFRACTION_VPN)
+        await store_vpn_state(app, ip, vpn_state)
     except Exception as e:
-        logger.error('get_vpn_data failed!', exc_info=e)
+        logger.error('refresh_ip_vpn failed!', exc_info=e)
         if reschedule_on_fail:
-            logger.info(f'Rescheduling get_vpn_data call for {str(infraction_id)})...')
-            dt = DTask(
-                run_at=datetime.now(tz=UTC).timestamp() + 5,
-                task_data={'i_id': infraction_id},
-                ev_handler='get_vpn_data',
-            )
-            await dt.commit(app.state.db[MONGO_DB])
+            await schedule_ip_vpn_refresh(app, ip, delay=5)
         raise
+
+
+async def schedule_ip_vpn_refresh(app, ip: str, delay: float = 0):
+    await DTask(
+        run_at=datetime.now(tz=UTC).timestamp() + delay,
+        task_data={'ip': ip},
+        ev_handler='refresh_ip_vpn',
+    ).commit(app.state.db[MONGO_DB])
+
+
+async def ensure_ip_info(app, ip: Optional[str], known_missing: bool = False, immediate: bool = False):
+    """
+    Make sure an IP has a reasonably fresh VPN state: if it was never checked, or its last check is stale, either
+    check it right away (immediate) or schedule a check
+    """
+    if not ip or not is_valid_ipv4(ip):
+        return
+
+    if not known_missing:
+        info = await app.state.db[MONGO_DB][DIPInfo.__collection__].find_one({'ip': ip}, {'vpn_checked': 1})
+
+        if (
+            info is not None
+            and info.get('vpn_checked') is not None
+            and info['vpn_checked'] > datetime.now(tz=UTC).timestamp() - IPHUB_CACHE_TIME
+        ):
+            return
+
+    if immediate:
+        await refresh_ip_vpn(app, ip, reschedule_on_fail=True)
+    else:
+        await schedule_ip_vpn_refresh(app, ip)
+
+
+async def get_vpn_data(app, infraction_id: ObjectId, reschedule_on_fail=False):
+    """Legacy task handler, kept so already queued per-infraction VPN checks still drain into ip_info"""
+    dinf = await DInfraction.from_id(app.state.db[MONGO_DB], infraction_id)
+
+    if dinf is None or not dinf.ip:
+        return
+
+    await refresh_ip_vpn(app, dinf.ip, reschedule_on_fail)
 
 
 def target_name(dinf: DInfraction) -> str:
@@ -240,7 +285,6 @@ async def modify_infraction(
     removal_reason: Optional[str] = None,
     punishments: Optional[List] = None,
     scope: Optional[str] = None,
-    vpn: Optional[bool] = None,
     make_web: bool = False,
     reuse_dinf: DInfraction = None,
     actor: Optional[ObjectId] = None,
@@ -371,10 +415,6 @@ async def modify_infraction(
         else:
             commit_list.append(dinf.update_field(db, 'ip', ip))
 
-        # The VPN status belonged to the old IP, so drop it unless it is being set explicitly
-        if vpn is None:
-            commit_list.append(dinf.remove_bit_flag(db, 'flags', INFRACTION_VPN))
-
     if set_removal_state is not None:
         if set_removal_state:
             if dinf.flags & INFRACTION_REMOVED == INFRACTION_REMOVED:
@@ -456,14 +496,6 @@ async def modify_infraction(
         commit_list.append(dinf.remove_bit_flag(db, 'flags', INFRACTION_GLOBAL))
 
         commit_list.append(dinf.add_bit_flag(db, 'flags', scope_to_flag[scope]))
-
-    if vpn is not None:
-        if vpn:
-            uwu('Is VPN?', 'No', 'Yes')
-            commit_list.append(dinf.add_bit_flag(db, 'flags', INFRACTION_VPN))
-        else:
-            uwu('Is VPN?', 'Yes', 'No')
-            commit_list.append(dinf.remove_bit_flag(db, 'flags', INFRACTION_VPN))
 
     for coro in commit_list:
         await coro
@@ -903,6 +935,94 @@ async def discord_notify_purge_infraction(app, dinf: DInfraction, actor: Optiona
                 resp.raise_for_status()
             except Exception:
                 logger.error('Failed to post infraction to global infract webhook', exc_info=True)
+
+
+_PUNISHMENT_NAMES = {
+    'voice_block': 'Voice Block',
+    'chat_block': 'Text Block',
+    'ban': 'Ban',
+    'admin_chat_block': 'Admin Chat Block',
+    'call_admin_block': 'Call Admin Block',
+    'item_block': 'Item Block',
+}
+
+
+def punishment_names(flags: int) -> str:
+    return ', '.join(name for key, name in _PUNISHMENT_NAMES.items() if flags & str2pflag[key] == str2pflag[key])
+
+
+async def discord_notify_ip_inherit(
+    app,
+    gs_service: str,
+    gs_id: str,
+    ip: str,
+    inherited_flags: int,
+    sources: List[DInfraction],
+    vpn_state: Optional[int],
+    server: Optional[ObjectId],
+):
+    """Notify IP_INHERIT_WEBHOOK that a player inherited infractions through an IP. Goes to a private channel."""
+    if IP_INHERIT_WEBHOOK is None:
+        return
+
+    name = 'Unknown Player'
+    avatar = f'http://{HOST}/static/images/fallback_av.png'
+
+    try:
+        user_info = await get_user_info(app, gs_service, gs_id)
+        name = user_info['name']
+        avatar = user_info['avatar_url']
+    except Exception:
+        logger.warning(f'Failed to get user info for {gs_service}/{gs_id} for the IP inherit webhook', exc_info=True)
+
+    if gs_service == 'steam':
+        player = f'[{sanitize_discord_username(name)}](https://steamcommunity.com/profiles/{gs_id}) ({gs_id})'
+    else:
+        player = f'{sanitize_discord_username(name)} ({gs_service}/{gs_id})'
+
+    if vpn_state == VPN_YES:
+        vpn_text = 'Yes'
+    elif vpn_state == VPN_DUBIOUS:
+        vpn_text = 'Dubious'
+    elif vpn_state is None:
+        vpn_text = 'Unknown'
+    else:
+        vpn_text = 'No'
+
+    source_lines = [f'[{punishment_noun(d)}](http://{HOST}/infractions/{str(d.id)}/): {d.reason}' for d in sources[:10]]
+
+    if len(sources) > 10:
+        source_lines.append(f'...and {len(sources) - 10} more')
+
+    embed = {
+        'username': f'{BRANDING}',
+        'avatar_url': COMMUNITY_ICON,
+        'embeds': [
+            {
+                'title': f'{name} inherited infractions through an IP address',
+                'color': 16753920,
+                'url': f'http://{HOST}/ips/?gs_service={gs_service}&gs_id={gs_id}',
+                'thumbnail': {'url': avatar},
+                'footer': {'icon_url': GFLBANS_ICON, 'text': await _embed_host(app.state.db[MONGO_DB], server)},
+                'timestamp': datetime.now(tz=UTC).strftime('%Y-%m-%dT%H:%M:%SZ'),
+                'fields': [
+                    {'name': 'Player', 'value': player},
+                    {'name': 'IP Address', 'value': f'[{ip}](http://{HOST}/ips/?ip={ip})', 'inline': True},
+                    {'name': 'VPN', 'value': vpn_text, 'inline': True},
+                    {'name': 'Inherited', 'value': punishment_names(inherited_flags) or 'Unknown'},
+                    {'name': 'Source Infractions', 'value': '\n'.join(source_lines)[:1024] or 'Unknown'},
+                ],
+            }
+        ],
+    }
+
+    async with app.state.aio_session.post(
+        IP_INHERIT_WEBHOOK + '?wait=true', headers={'User-Agent': f'{BRANDING} ({HOST}, {GB_VERSION})'}, json=embed
+    ) as resp:
+        try:
+            resp.raise_for_status()
+        except Exception:
+            logger.error('Failed to post to IP inherit webhook', exc_info=True)
 
 
 # If true, the target is immune!

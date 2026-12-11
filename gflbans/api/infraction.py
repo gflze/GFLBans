@@ -1,7 +1,7 @@
 import asyncio
 from contextlib import suppress
 from datetime import datetime, timedelta
-from typing import List, Optional, Set, Union
+from typing import List, Optional, Union
 
 import bson
 from bson import ObjectId
@@ -30,6 +30,7 @@ from gflbans.internal.config import (
     AUTO_STACK_MAX_AGE,
     AUTO_STACK_MULTIPLIER,
     AUTO_STACK_START_TIME,
+    IP_INHERIT_WEBHOOK,
     MAX_UPLOAD_SIZE,
     MONGO_DB,
 )
@@ -48,6 +49,7 @@ from gflbans.internal.database.audit_log import (
 )
 from gflbans.internal.database.common import DFile
 from gflbans.internal.database.infraction import DComment, DInfraction, build_query_dict
+from gflbans.internal.database.ip import DIPInfo, DPlayerIP, get_vpn_states, last_known_ip, record_links
 from gflbans.internal.database.server import DChatLog
 from gflbans.internal.errors import SearchError
 from gflbans.internal.flags import (
@@ -84,15 +86,17 @@ from gflbans.internal.infraction_utils import (
     check_immunity,
     create_dinfraction,
     discord_notify_create_infraction,
+    discord_notify_ip_inherit,
     discord_notify_purge_infraction,
+    ensure_ip_info,
     filter_badchars,
     get_permissions,
     get_user_data,
-    get_vpn_data,
     modify_infraction,
     push_state_to_nodes,
 )
 from gflbans.internal.integrations.games import normalize_id, validate_id
+from gflbans.internal.ip_links import ip_link_graph
 from gflbans.internal.log import logger
 from gflbans.internal.models.api import FileInfo, Infraction, Initiator
 from gflbans.internal.models.protocol import (
@@ -114,7 +118,7 @@ from gflbans.internal.models.protocol import (
     Search,
 )
 from gflbans.internal.pyapi_utils import load_admin
-from gflbans.internal.search import contains_str, do_infraction_search
+from gflbans.internal.search import contains_str, do_infraction_search, id64_or_none
 from gflbans.internal.utils import is_valid_ipv4, slugify
 
 infraction_router = APIRouter()
@@ -146,13 +150,16 @@ async def create_infraction_from_chatlog(
     if auth.admin.permissions & required_perm != required_perm or auth.permissions & required_perm != required_perm:
         raise HTTPException(detail='You do not have permission to do this!', status_code=403)
 
-    # Fetch chat log and pull target details securely (allows IP attachment without revealing it to client)
+    # Fetch chat log and pull target details securely (the IP is resolved from IP links, never revealed to client)
     try:
         clog = await DChatLog.from_id(request.app.state.db[MONGO_DB], query.chatlog_id)
     except Exception:
         clog = None
     if clog is None:
         raise HTTPException(status_code=404, detail='Chat log not found')
+
+    if clog.user is None:
+        raise HTTPException(status_code=400, detail='Chat log has no associated player')
 
     # Build CreateInfraction object from chat log
     punishments: list[str] = []
@@ -178,8 +185,8 @@ async def create_infraction_from_chatlog(
         'player': {
             'gs_service': clog.user.gs_service if clog.user else None,
             'gs_id': clog.user.gs_id if clog.user else None,
-            'ip': clog.user.ip if clog.user else None,
         },
+        'use_last_known_ip': query.use_last_known_ip,
         'reason': query.reason,
         'punishments': punishments,
         'scope': query.scope,
@@ -240,21 +247,28 @@ async def get_infractions(
     q = hide_ip_only_infractions(q, incl_ip)
 
     exclude_priv_comments = exclude_private_comments(auth.type, auth.permissions)
-    infs = []
+    incl_vpn = should_include_vpn(auth.type, auth.permissions)
 
-    async for dinf in DInfraction.from_query(
-        request.app.state.db[MONGO_DB], q, limit=query.limit, skip=query.skip, sort=('created', DESCENDING)
-    ):
-        infs.append(
-            await as_infraction(
-                request.app,
-                dinf,
-                incl_ip,
-                exclude_priv_comments,
-                include_vpn=should_include_vpn(auth.type, auth.permissions),
-                load_fast=load_fast,
-            )
+    dinfs = [
+        dinf
+        async for dinf in DInfraction.from_query(
+            request.app.state.db[MONGO_DB], q, limit=query.limit, skip=query.skip, sort=('created', DESCENDING)
         )
+    ]
+    vpn_states = await get_vpn_states(request.app.state.db[MONGO_DB], [d.ip for d in dinfs]) if incl_vpn else {}
+
+    infs = [
+        await as_infraction(
+            request.app,
+            dinf,
+            incl_ip,
+            exclude_priv_comments,
+            include_vpn=incl_vpn,
+            load_fast=load_fast,
+            vpn_state=vpn_states.get(dinf.ip),
+        )
+        for dinf in dinfs
+    ]
 
     return GetInfractionsReply(results=infs, total_matched=await DInfraction.count(request.app.state.db[MONGO_DB], q))
 
@@ -265,7 +279,9 @@ async def get_infractions(
     response_model_exclude_unset=True,
     response_model_exclude_none=True,
 )
-async def get_infraction(request: Request, infraction_id: str, auth: AuthInfo = Depends(check_access)):
+async def get_infraction(
+    request: Request, infraction_id: str, tasks: BackgroundTasks, auth: AuthInfo = Depends(check_access)
+):
     try:
         inf = await DInfraction.from_id(request.app.state.db[MONGO_DB], infraction_id)
     except bson.errors.InvalidId:
@@ -276,6 +292,10 @@ async def get_infraction(request: Request, infraction_id: str, auth: AuthInfo = 
 
     if is_ip_only(inf) and not should_include_ip(auth.type, auth.permissions):
         raise HTTPException(detail='You do not have permission to view this infraction', status_code=403)
+
+    # Older infractions may have IPs that were never VPN checked since VPN state moved to ip_info
+    if inf.ip:
+        tasks.add_task(ensure_ip_info, request.app, inf.ip)
 
     return await as_infraction(
         request.app,
@@ -307,11 +327,17 @@ async def search_infractions(
         raise HTTPException(detail=f'SearchError: {e.args[0]}', status_code=400)
 
     cq = hide_ip_only_infractions(cq, incl_ip)
+
+    dinfs = [
+        dinf
+        async for dinf in DInfraction.from_query(
+            request.app.state.db[MONGO_DB], cq, limit=query.limit, skip=query.skip, sort=('created', DESCENDING)
+        )
+    ]
+    vpn_states = await get_vpn_states(request.app.state.db[MONGO_DB], [d.ip for d in dinfs]) if incl_vpn else {}
     infs = []
 
-    async for dinf in DInfraction.from_query(
-        request.app.state.db[MONGO_DB], cq, limit=query.limit, skip=query.skip, sort=('created', DESCENDING)
-    ):
+    for dinf in dinfs:
         # If time left is > 100 years, just say it is perma
         if dinf.expires is not None and dinf.expires > MAX_UNIX_TIMESTAMP:
             dinf.expires = None
@@ -324,83 +350,14 @@ async def search_infractions(
                 exclude_private_comments(auth.type, auth.permissions),
                 include_vpn=incl_vpn,
                 load_fast=load_fast,
+                vpn_state=vpn_states.get(dinf.ip),
             )
         )
 
     return GetInfractionsReply(results=infs, total_matched=await DInfraction.count(request.app.state.db[MONGO_DB], cq))
 
 
-async def recursive_infraction_search(
-    app,
-    ips: List[str],
-    steam_ids: List[str],
-    depth: int,
-    visited_ids: Set[str],
-    found_infractions: Set[str],
-    limit: int,
-    skip: int,
-) -> List[DInfraction]:
-    if depth <= 0 or (not ips and not steam_ids):
-        return []
-
-    # Remove already visited IPs and Steam IDs to prevent redundant searches
-    ips = [ip for ip in ips if ip not in visited_ids]
-    steam_ids = [sid for sid in steam_ids if sid not in visited_ids]
-
-    if not ips and not steam_ids:
-        return []
-
-    visited_ids.update(ips)
-    visited_ids.update(steam_ids)
-
-    search_queries = []
-
-    for ip in ips:
-        search_queries.append(
-            do_infraction_search(app, RecursiveSearch(ip=ip, gs_id=None, limit=limit, skip=skip), include_ip=True)
-        )
-
-    for steam_id in steam_ids:
-        search_queries.append(
-            do_infraction_search(app, RecursiveSearch(ip=None, gs_id=steam_id, limit=limit, skip=skip), include_ip=True)
-        )
-
-    # Generate all MongoDB search queries concurrently
-    query_results = await asyncio.gather(*search_queries)
-
-    # Flatten the results into a single MongoDB `$or` query
-    search_query = {'$or': query_results} if len(query_results) > 1 else query_results[0]
-
-    infractions = []
-    new_ips = set()
-    new_steam_ids = set()
-
-    async for dinf in DInfraction.from_query(app.state.db[MONGO_DB], search_query, sort=('created', DESCENDING)):
-        if str(dinf.id) in found_infractions:
-            continue  # Skip already found infractions
-
-        found_infractions.add(str(dinf.id))
-
-        # Normalize excessive expiration times
-        if dinf.expires is not None and dinf.expires > MAX_UNIX_TIMESTAMP:
-            dinf.expires = None
-
-        infractions.append(dinf)
-
-        # Collect new identifiers for the next recursion batch
-        if dinf.user and dinf.user.gs_id and dinf.user.gs_id not in visited_ids:
-            new_steam_ids.add(dinf.user.gs_id)
-
-        if dinf.ip and dinf.ip not in visited_ids:
-            new_ips.add(dinf.ip)
-
-    # Recursively search with all newly found identifiers in a **single batch**
-    new_results = await recursive_infraction_search(
-        app, list(new_ips), list(new_steam_ids), depth - 1, visited_ids, found_infractions, limit, skip
-    )
-
-    infractions.extend(new_results)
-    return infractions
+ALT_SEARCH_NODE_LIMIT = 2000
 
 
 @infraction_router.get(
@@ -421,50 +378,72 @@ async def search_recursive_infractions(
     if not incl_ip:
         raise HTTPException(status_code=403, detail='You do not have permission to use alt search!')
 
-    ip = query.ip
-
-    if not ip and not query.gs_id:
+    if not query.ip and not query.gs_id:
         raise HTTPException(status_code=400, detail="At least one of 'ip' or 'gs_id' must be provided.")
 
-    visited_ids = set()
-    found_infractions = set()
+    gs_service = query.gs_service or 'steam'
+    seed_players = []
 
-    infractions = await recursive_infraction_search(
-        request.app,
-        [ip] if ip else [],
-        [query.gs_id] if query.gs_id else [],
-        query.depth,
-        visited_ids,
-        found_infractions,
-        query.limit,
-        query.skip,
+    if query.gs_id:
+        gs_id = await id64_or_none(request.app, query.gs_id) if gs_service == 'steam' else query.gs_id
+
+        if gs_id is None:
+            raise HTTPException(status_code=400, detail='Invalid Steam ID')
+
+        seed_players.append((gs_service, gs_id))
+
+    db = request.app.state.db[MONGO_DB]
+
+    # Accounts are linked through the player <-> IP links recorded from game servers, then every infraction
+    # on any linked account or IP is returned
+    graph = await ip_link_graph(
+        db, seed_players, [query.ip] if query.ip else [], max_hops=query.depth, limit=ALT_SEARCH_NODE_LIMIT
     )
 
-    if query.limit == 0:
-        return GetInfractionsReply(results=[], total_matched=len(infractions))
+    conds = []
 
-    # Sort by `created` timestamp (descending order: newest first)
-    sorted_infractions = sorted(infractions, key=lambda inf: inf.created, reverse=True)
+    if graph.ips:
+        conds.append({'ip': {'$in': list(graph.ips)}})
 
-    # Apply skip and limit
-    paginated_infractions = sorted_infractions[query.skip : query.skip + query.limit]
+    by_service = {}
+    for svc, gid in graph.players:
+        by_service.setdefault(svc, []).append(gid)
 
+    for svc, gids in by_service.items():
+        conds.append({'user.gs_service': svc, 'user.gs_id': {'$in': gids}})
+
+    q = {'$or': conds}
+
+    dinfs = [
+        dinf
+        async for dinf in DInfraction.from_query(
+            db, q, limit=query.limit, skip=query.skip, sort=('created', DESCENDING)
+        )
+    ]
+
+    incl_vpn = should_include_vpn(auth.type, auth.permissions)
+    vpn_states = await get_vpn_states(db, [d.ip for d in dinfs]) if incl_vpn else {}
     exclude_priv_comments = exclude_private_comments(auth.type, auth.permissions)
+    results = []
 
-    return GetInfractionsReply(
-        results=[
+    for dinf in dinfs:
+        # Normalize excessive expiration times
+        if dinf.expires is not None and dinf.expires > MAX_UNIX_TIMESTAMP:
+            dinf.expires = None
+
+        results.append(
             await as_infraction(
                 request.app,
-                inf,
+                dinf,
                 incl_ip,
                 exclude_priv_comments,
-                include_vpn=should_include_vpn(auth.type, auth.permissions),
+                include_vpn=incl_vpn,
                 load_fast=load_fast,
+                vpn_state=vpn_states.get(dinf.ip),
             )
-            for inf in paginated_infractions
-        ],
-        total_matched=len(infractions),  # Total before pagination
-    )
+        )
+
+    return GetInfractionsReply(results=results, total_matched=await DInfraction.count(db, q))
 
 
 @infraction_router.get(
@@ -472,6 +451,7 @@ async def search_recursive_infractions(
 )
 async def check_infractions(
     request: Request,
+    tasks: BackgroundTasks,
     query: CheckInfractions = Depends(CheckInfractions),
     auth: AuthInfo = Depends(check_access),
 ):
@@ -502,7 +482,69 @@ async def check_infractions(
 
     ci_resp = await construct_ci_resp(request.app.state.db[MONGO_DB], q)
 
+    # Game servers call this when a player connects, which makes it a source of truth for player <-> IP links
+    if auth.type == SERVER_KEY and ip and query.player.gs_service and query.player.gs_id:
+        tasks.add_task(
+            process_check_link, request.app, query.player.gs_service, query.player.gs_id, ip, q, auth.authenticator_id
+        )
+
     return ci_resp
+
+
+async def process_check_link(app, gs_service: str, gs_id: str, ip: str, check_query: dict, server: ObjectId):
+    db = app.state.db[MONGO_DB]
+
+    try:
+        for new_ip in await record_links(db, [(gs_service, gs_id, ip, None)]):
+            await ensure_ip_info(app, new_ip, known_missing=True)
+
+        if IP_INHERIT_WEBHOOK is None:
+            return
+
+        # Work out whether the IP link actually changed anything: an infraction matched only through the IP must
+        # carry a punishment type that the player's own infractions don't already cover
+        all_pflags = sum(str2pflag.values())
+        own_flags = 0
+        ip_flags = 0
+        ip_infs: List[DInfraction] = []
+
+        async for dinf in DInfraction.from_query(db, check_query):
+            pflags = dinf.flags & all_pflags
+
+            if dinf.user is not None and dinf.user.gs_service == gs_service and dinf.user.gs_id == gs_id:
+                own_flags |= pflags
+            elif dinf.ip == ip:
+                ip_flags |= pflags
+                ip_infs.append(dinf)
+
+        inherited = ip_flags & ~own_flags
+
+        if not inherited:
+            return
+
+        # Atomically claim the notification so it only ever fires once per player/IP pair
+        claim = await db[DPlayerIP.__collection__].update_one(
+            {'gs_service': gs_service, 'gs_id': gs_id, 'ip': ip, 'inherit_notified': {'$ne': True}},
+            {'$set': {'inherit_notified': True}},
+        )
+
+        if claim.modified_count != 1:
+            return
+
+        info = await db[DIPInfo.__collection__].find_one({'ip': ip}, {'vpn': 1})
+
+        await discord_notify_ip_inherit(
+            app,
+            gs_service,
+            gs_id,
+            ip,
+            inherited,
+            [d for d in ip_infs if d.flags & inherited],
+            info.get('vpn') if info else None,
+            server,
+        )
+    except Exception:
+        logger.error(f'Failed to process IP link for {gs_service}/{gs_id}', exc_info=True)
 
 
 async def find_longest_infraction_duration(app, query) -> Optional[float]:
@@ -719,6 +761,12 @@ async def create_infraction(
         except ValueError, TypeError:
             raise HTTPException(detail='Invalid Steam ID', status_code=400) from None
 
+        # Attach the player's most recently seen IP without revealing it to the caller
+        if query.use_last_known_ip and query.player.ip is None:
+            query.player.ip = await last_known_ip(
+                request.app.state.db[MONGO_DB], query.player.gs_service, query.player.gs_id
+            )
+
     duration_to_use = query.duration
 
     # Possible future TODO: Make auto-stacking smarter and re-enable this check
@@ -838,7 +886,7 @@ async def create_infraction(
                 await discord_notify_create_infraction(request.app, dinf, auth.type == SERVER_KEY)
         if dinf.ip is not None:
             with suppress(Exception):
-                await get_vpn_data(request.app, dinf.id, True)
+                await ensure_ip_info(request.app, dinf.ip, immediate=True)
 
         # Refetch this!
         dinf = await DInfraction.from_id(request.app.state.db[MONGO_DB], dinf.id)
@@ -849,7 +897,7 @@ async def create_infraction(
         else:
             tasks.add_task(discord_notify_create_infraction, request.app, dinf, auth.type == SERVER_KEY)
         if dinf.ip is not None:
-            tasks.add_task(get_vpn_data, request.app, dinf.id, True)
+            tasks.add_task(ensure_ip_info, request.app, dinf.ip)
 
     return await as_infraction(
         request.app,
@@ -1217,7 +1265,6 @@ async def edit_infraction(
             removal_reason=query.removal_reason,
             punishments=query.punishments,
             scope=query.scope,
-            vpn=query.vpn,
             reuse_dinf=dinf,
             actor=auth.admin.mongo_admin_id,
         )
@@ -1247,8 +1294,8 @@ async def edit_infraction(
         if old_ip:
             tasks.add_task(push_state_to_nodes, request.app, dinf.model_copy(update={'ip': old_ip, 'user': None}))
 
-        if query.ip and query.vpn is None:
-            tasks.add_task(get_vpn_data, request.app, dinf.id, True)
+        if query.ip:
+            tasks.add_task(ensure_ip_info, request.app, query.ip)
 
     return await as_infraction(
         request.app,

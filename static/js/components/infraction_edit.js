@@ -107,7 +107,7 @@ function submit_comment(infraction) {
             addComments(mergeCommentFiles(j));
 
             $('#commentText').prop('disabled', false).val('');
-            $('#doPost').removeClass('is-loading').blur();
+            $('#doPost').removeClass('is-loading');
             $('#privateCheck').prop('checked', false);
 
         }).catch(logException);

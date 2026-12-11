@@ -1,6 +1,8 @@
 // User specification
 const cUserId = document.getElementById('gameIdEntry');
 const cIpEntry = document.getElementById('ipEntry');
+const cUseLastIpField = document.getElementById('useLastIpField');
+const cUseLastIpToggle = document.getElementById('useLastIpToggle');
 // Scoping
 const cWebCheck = document.getElementById('isWebToggle');
 const cTargetServer = document.getElementById('serverSelector');
@@ -49,6 +51,8 @@ function resetModal() {
     // Default user info
     $(cUserId).val('');
     $(cIpEntry).val('');
+    $(cUseLastIpToggle).prop('checked', true);
+    handleUserIdChanged();
 
     // By default, we do not make web infractions, so we should show the target server box and enable the 'server' tick
     $(cWebCheck).prop('checked', false);
@@ -108,6 +112,32 @@ function handleBanToggled() {
 
     $(cTimeDecCheck).prop('checked', $(cBanBtn).hasClass('is-outlined'));
     handleNonPermCheck();
+}
+
+// The IP field and the "use last known IP" checkbox share a line, and only one is ever visible. Entering a Steam ID
+// swaps the IP field for the (ticked) checkbox, so the player's last known IP is resolved server side and never shown.
+// Unticking it swaps back to the IP field. An IP typed before the Steam ID is kept, so the checkbox isn't offered.
+let cHadUserId = false;
+
+function handleUserIdChanged() {
+    const hasId = $(cUserId).val().trim() !== '';
+
+    if (hasId && !cHadUserId)
+        $(cUseLastIpToggle).prop('checked', $(cIpEntry).val().trim() === '');
+
+    cHadUserId = hasId;
+
+    const useLastIp = hasId && $(cUseLastIpToggle).prop('checked');
+
+    $(cUseLastIpField).toggleClass('is-hidden', !useLastIp);
+    $(cIpEntry).toggleClass('is-hidden', useLastIp);
+}
+
+function handleUseLastIpToggled() {
+    handleUserIdChanged();
+
+    if (!$(cUseLastIpToggle).prop('checked'))
+        $(cIpEntry).trigger('focus');
 }
 
 function handleWebCheckChanged() {
@@ -270,6 +300,8 @@ function openModal() {
 
 $(document).ready(function () {
     $(cWebCheck).click(handleWebCheckChanged);
+    $(cUserId).on('input', handleUserIdChanged);
+    $(cUseLastIpToggle).change(handleUseLastIpToggled);
     $(cPermanentCheck).click(handlePermCheck);
     $(cAutoStackCheck).click(handleNonPermCheck);
     $(cTimeDecCheck).click(handleNonPermCheck);
@@ -355,7 +387,9 @@ function createAndValidateInfraction() {
         infraction['player']['gs_id'] = $(cUserId).val().trim();
     }
 
-    if ($(cIpEntry).val().trim() !== '') {
+    if (infraction['player'].hasOwnProperty('gs_id') && $(cUseLastIpToggle).prop('checked')) {
+        infraction['use_last_known_ip'] = true;
+    } else if ($(cIpEntry).val().trim() !== '') {
         if (!isValidIPv4($(cIpEntry).val().trim()))
             return [false, 'Invalid IP address format'];
 

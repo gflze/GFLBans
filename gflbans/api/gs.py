@@ -10,6 +10,7 @@ from fastapi.responses import RedirectResponse
 from pydantic import PositiveInt
 from pymongo import UpdateMany
 from redis.exceptions import RedisError
+from starlette.background import BackgroundTasks
 from starlette.requests import Request
 
 from gflbans.api.auth import AuthInfo, check_access
@@ -18,8 +19,9 @@ from gflbans.internal.asn import VPN_DUBIOUS, VPN_YES, check_location, check_vpn
 from gflbans.internal.avatar import process_avatar
 from gflbans.internal.config import MONGO_DB
 from gflbans.internal.constants import NOT_AUTHED_USER, SERVER_KEY
-from gflbans.internal.database.common import DFile
+from gflbans.internal.database.common import DFile, DUser
 from gflbans.internal.database.infraction import DInfraction, build_query_dict
+from gflbans.internal.database.ip import record_links
 from gflbans.internal.database.server import DCallAdmin, DChatLog, DServer, DServerInfo, DUserIP
 from gflbans.internal.discord_calladmin import (
     send_call_message,
@@ -32,6 +34,7 @@ from gflbans.internal.flags import (
     INFRACTION_PLAYTIME_DURATION,
     PERMISSION_VPN_CHECK_SKIP,
 )
+from gflbans.internal.infraction_utils import ensure_ip_info, store_vpn_state
 from gflbans.internal.integrations.games import get_user_info
 from gflbans.internal.integrations.games.steam import get_steam_multiple_user_info
 from gflbans.internal.log import logger
@@ -96,13 +99,21 @@ async def _process_heartbeat_multiple_players(app, ply_list: list[PlayerObjIPOpt
     return user_list
 
 
+async def record_heartbeat_links(app, links):
+    try:
+        for new_ip in await record_links(app.state.db[MONGO_DB], links):
+            await ensure_ip_info(app, new_ip, known_missing=True)
+    except Exception as e:
+        logger.error('Failed to record player IP links from heartbeat.', exc_info=e)
+
+
 @gs_router.post(
     '/heartbeat',
     response_model=List[HeartbeatChange],
     response_model_exclude_unset=True,
     response_model_exclude_none=True,
 )
-async def heartbeat(request: Request, beat: Heartbeat, auth: AuthInfo = Depends(check_access)):
+async def heartbeat(request: Request, beat: Heartbeat, tasks: BackgroundTasks, auth: AuthInfo = Depends(check_access)):
     if auth.type != SERVER_KEY:
         raise HTTPException(detail='You must be authed as a server to use this route', status_code=403)
 
@@ -211,6 +222,11 @@ async def heartbeat(request: Request, beat: Heartbeat, auth: AuthInfo = Depends(
     srv.server_info = dsi
     await srv.commit(request.app.state.db[MONGO_DB])
 
+    # Every player the server reports with an IP is a player <-> IP link sighting
+    links = [(ply.gs_service, ply.gs_id, ply.ip, None) for ply in beat.players if ply.ip]
+    if links:
+        tasks.add_task(record_heartbeat_links, request.app, links)
+
     # Log chat messages if provided
     if beat.messages:
         try:
@@ -227,8 +243,10 @@ async def heartbeat(request: Request, beat: Heartbeat, auth: AuthInfo = Depends(
                 ]
             )
 
-            # Create a map of gs_id to DUserIP
-            user_map = {u.gs_id: pu for u, pu in zip(unique_users.values(), processed_users)}
+            # Create a map of gs_id to DUser. IPs are not kept in chat logs, they are tracked as IP links instead
+            user_map = {
+                u.gs_id: DUser(**pu.model_dump(exclude={'ip'})) for u, pu in zip(unique_users.values(), processed_users)
+            }
 
             # Prepare chat log documents
             for message in beat.messages:
@@ -255,6 +273,12 @@ async def vpn_check(request: Request, q: CheckVPN = Depends(CheckVPN), auth: Aut
     cvpn_r = CheckVPNReply(is_vpn=False, is_dubious=False, is_immune=False)
 
     vpn_result = await check_vpn(request.app, q.player.ip)
+
+    # Game servers call this on every connect, so it doubles as the main source of per IP VPN state
+    try:
+        await store_vpn_state(request.app, q.player.ip, vpn_result)
+    except Exception as e:
+        logger.error('Failed to store VPN state.', exc_info=e)
 
     if vpn_result == VPN_YES:
         cvpn_r.is_vpn = True

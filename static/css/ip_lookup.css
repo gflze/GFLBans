@@ -1,0 +1,21 @@
+.w-100 {
+    width: 100%;
+}
+
+.ip-links-table td,
+.ip-links-table th {
+    vertical-align: middle;
+    white-space: nowrap;
+}
+
+.ip-links-table .ip-link-avatar {
+    width: 24px;
+    height: 24px;
+    border-radius: 4px;
+    margin-right: 0.5rem;
+    vertical-align: middle;
+}
+
+.ip-links-table .tag {
+    margin-left: 0.35rem;
+}

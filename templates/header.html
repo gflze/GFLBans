@@ -35,6 +35,11 @@
                    class="navbar-item {% if page == 'chatlogs' %}is-active{% endif %}"><i class="far fa-comments nav-icon"></i>Chat Logs
                 </a>
             {% endif %}
+            {% if user is not none and has_flag(user.permissions, p_nodes["View IP Links"]) %}
+                <a href="/ips/"
+                   class="navbar-item {% if page == 'ips' %}is-active{% endif %}"><i class="fas fa-network-wired nav-icon"></i>IP Links
+                </a>
+            {% endif %}
             {% if user is not none and has_flag(user.permissions, p_nodes["Manage Servers"]) %}
                 <a href="/logs/"
                    class="navbar-item {% if page == 'logs' %}is-active{% endif %}"><i class="fas fa-file-alt nav-icon"></i>Audit Logs

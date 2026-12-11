@@ -261,7 +261,7 @@ function openQuickPunish(user, message) {
         $('#durationEntry').prop('disabled', false); // allow duration choice
         $('#unitSelector').prop('disabled', false);
 
-        // Override submit to call secure chatlog endpoint (backend fetches SteamID/IP)
+        // Override submit to call secure chatlog endpoint (backend attaches the SteamID and last known IP)
         $('#cInfractionSubmit').off('click').on('click', function () {
             const reason = $('#reasonEntry').val().trim();
             if (reason.length === 0) {

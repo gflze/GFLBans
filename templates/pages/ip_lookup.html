@@ -1,0 +1,207 @@
+<!DOCTYPE html>
+<html id="htmlRoot"
+      lang="en"
+      class="{% if opposite_theme %}theme-opposite {% endif %}background-primary">
+    <head>
+        {% include "meta.html" with context %}
+        <title>{{ BRANDING }} - IP Links</title>
+        <link rel="stylesheet" href="/static/css/ip_lookup.css?v={{ GB_VERSION }}">
+    </head>
+    <body>
+        {% include "js_includes.html" %}
+        {% include "header.html" with context %}
+        <div class="mt-5 container is-fluid">
+            <div class="panel background-secondary text-primary">
+                <p class="panel-heading">IP Links</p>
+                <div class="panel-block">
+                    <div class="field has-addons w-100">
+                        <div class="control is-expanded has-icons-left">
+                            <input id="lookupInput"
+                                   class="input"
+                                   type="text"
+                                   placeholder="Steam ID or IP address"
+                                   aria-label="Steam ID or IP address">
+                            <span class="icon is-small is-left"><i class="fas fa-search"></i></span>
+                        </div>
+                        <div class="control">
+                            <button id="lookupSubmit" class="button is-accent">Search</button>
+                        </div>
+                    </div>
+                </div>
+                <div id="lookupTarget" class="panel-block is-hidden">
+                    <div class="w-100">
+                        <span id="lookupTargetText" class="has-text-weight-bold"></span>
+                        <span id="lookupTargetVpn" class="tag is-primary ml-2 is-hidden">VPN</span>
+                        <a id="lookupTargetInfractions" class="ml-2">(infractions)</a>
+                        <button id="sprayOpen"
+                                class="button is-danger is-small is-pulled-right is-hidden">
+                            <i class="fas fa-gavel mr-1"></i>IP ban spray
+                        </button>
+                    </div>
+                </div>
+            </div>
+            <div id="directSection"
+                 class="panel background-secondary text-primary is-hidden">
+                <p class="panel-heading">
+                    Direct <span id="directCount" class="tag is-rounded ml-1"></span>
+                </p>
+                <div class="panel-block">
+                    <div class="table-container w-100">
+                        <table class="table is-fullwidth background-secondary text-primary ip-links-table">
+                            <thead id="directHead">
+                            </thead>
+                            <tbody id="directBody">
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+            <div id="transitiveSection"
+                 class="panel background-secondary text-primary is-hidden">
+                <p class="panel-heading">
+                    Transitive
+                    <span class="has-text-weight-normal is-size-7 ml-2">Accounts and IPs linked through other accounts and IPs</span>
+                </p>
+                <div class="panel-block">
+                    <div class="field is-grouped is-grouped-multiline w-100">
+                        <div class="control">
+                            <label class="label text-primary is-small" for="depthSelector">Extra hops</label>
+                            <div class="select is-small">
+                                <select id="depthSelector">
+                                    <option value="1">1</option>
+                                    <option value="2" selected>2</option>
+                                    <option value="3">3</option>
+                                    <option value="4">4</option>
+                                </select>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+                <div id="transitiveTruncated" class="panel-block is-hidden">
+                    <p class="has-text-warning">
+                        This web is very large, so only part of it is shown. Lower the number of hops or look up a
+                        more specific account or IP.
+                    </p>
+                </div>
+                <div id="transitiveResults" class="is-hidden">
+                    <p class="panel-block has-text-weight-bold">
+                        Accounts <span id="transitivePlayerCount" class="tag is-rounded ml-1"></span>
+                    </p>
+                    <div class="panel-block">
+                        <div class="table-container w-100">
+                            <table class="table is-fullwidth background-secondary text-primary ip-links-table">
+                                <thead>
+                                    <tr>
+                                        <th>Account</th>
+                                        <th>Hops</th>
+                                        <th>Via IP</th>
+                                        <th>Last Seen</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="transitivePlayersBody">
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                    <p class="panel-block has-text-weight-bold">
+                        IP Addresses <span id="transitiveIpCount" class="tag is-rounded ml-1"></span>
+                    </p>
+                    <div class="panel-block">
+                        <div class="table-container w-100">
+                            <table class="table is-fullwidth background-secondary text-primary ip-links-table">
+                                <thead>
+                                    <tr>
+                                        <th>IP Address</th>
+                                        <th>Hops</th>
+                                        <th>Via Account</th>
+                                        <th>Last Seen</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="transitiveIpsBody">
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+        <div id="sprayModal" class="modal form-sheet">
+            <div class="modal-background"></div>
+            <div class="modal-card">
+                <header class="modal-card-head background-secondary">
+                    <p class="modal-card-title text-primary">IP Ban Spray</p>
+                    <button class="delete sprayDismiss" aria-label="Close"></button>
+                </header>
+                <section class="modal-card-body background-secondary">
+                    <div id="sprayError" class="notification is-danger is-hidden">
+                        <span id="sprayErrorMsg"></span>
+                    </div>
+                    <div id="sprayForm">
+                        <p class="mb-4">
+                            Creates a global IP ban for every IP address directly linked to
+                            <strong id="sprayTarget"></strong> that is not already banned.
+                            Each ban is a separate infraction.
+                        </p>
+                        <div class="form-row">
+                            <label class="form-label" for="sprayReason">Reason</label>
+                            <div class="form-control-group">
+                                <input id="sprayReason"
+                                       class="input"
+                                       type="text"
+                                       maxlength="100"
+                                       placeholder="Reason">
+                            </div>
+                        </div>
+                        <div class="form-row">
+                            <span class="form-label">Duration</span>
+                            <div class="form-control-group">
+                                <div class="field has-addons" id="sprayDurationField">
+                                    <div class="control is-expanded">
+                                        <input id="sprayDuration"
+                                               class="input"
+                                               type="number"
+                                               min="1"
+                                               placeholder="Duration"
+                                               aria-label="Duration">
+                                    </div>
+                                    <div class="control">
+                                        <div class="select">
+                                            <select id="sprayUnit" aria-label="Duration unit">
+                                                <option value="m">Minutes</option>
+                                                <option value="h">Hours</option>
+                                                <option value="d" selected>Days</option>
+                                                <option value="w">Weeks</option>
+                                                <option value="mo">Months</option>
+                                                <option value="y">Years</option>
+                                            </select>
+                                        </div>
+                                    </div>
+                                </div>
+                                <label class="checkbox">
+                                    <input id="sprayPermanent" type="checkbox">
+                                    Permanent
+                                </label>
+                            </div>
+                        </div>
+                    </div>
+                    <div id="sprayResult" class="is-hidden">
+                        <p class="has-text-weight-bold">Banned</p>
+                        <ul id="sprayBanned" class="mb-3">
+                        </ul>
+                        <p class="has-text-weight-bold">Skipped</p>
+                        <ul id="spraySkipped">
+                        </ul>
+                    </div>
+                </section>
+                <footer class="modal-card-foot background-secondary">
+                    <button class="button is-cancel sprayDismiss">Close</button>
+                    <button id="spraySubmit" class="button is-danger">Ban IPs</button>
+                </footer>
+            </div>
+        </div>
+        {% include "error.html" %}
+        {% include "loading.html" with context %}
+        {% include "footer.html" with context %}
+        <script src="/static/js/ip_lookup.js?v={{ GB_VERSION }}"></script>
+    </body>
+</html>

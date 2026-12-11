@@ -13,19 +13,21 @@
             <div id="cUserSection" class="form-row">
                 <span class="form-label">User</span>
                 <div class="form-control-group">
-                    <div class="form-pair">
-                        <input id="gameIdEntry"
-                               class="input"
-                               type="text"
-                               placeholder="Steam ID"
-                               aria-label="User Steam ID">
-                        <input id="ipEntry"
-                               class="input"
-                               type="text"
-                               maxlength="15"
-                               placeholder="IP Address"
-                               aria-label="User IP address">
-                    </div>
+                    <input id="gameIdEntry"
+                           class="input"
+                           type="text"
+                           placeholder="Steam ID"
+                           aria-label="User Steam ID">
+                    <input id="ipEntry"
+                           class="input"
+                           type="text"
+                           maxlength="15"
+                           placeholder="IP Address"
+                           aria-label="User IP address">
+                    <label id="useLastIpField" class="checkbox is-hidden">
+                        <input id="useLastIpToggle" type="checkbox" checked>
+                        Use the player's last known IP address
+                    </label>
                 </div>
             </div>
             <div class="form-row">

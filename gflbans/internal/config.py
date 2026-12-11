@@ -44,6 +44,8 @@ GFLBANS_ICON = config(
 DISCORD_BOT_TOKEN = config('DISCORD_BOT_TOKEN', default=None) or None  # Sends call admin messages with claim buttons
 DISCORD_PUBLIC_KEY = config('DISCORD_PUBLIC_KEY', default=None) or None  # Verifies claim button interactions
 GLOBAL_INFRACTION_WEBHOOK = config('GLOBAL_INFRACTION_WEBHOOK', default=None) or None  # For global monitoring
+# Fires once per player/IP pair when a player inherits an infraction through their IP. Includes IP addresses!
+IP_INHERIT_WEBHOOK = config('IP_INHERIT_WEBHOOK', default=None) or None
 STEAM_API_KEY = config('STEAM_API_KEY', default=None)
 STEAM_OPENID_ACCESS_TOKEN_LIFETIME = config('STEAM_OPENID_ACCESS_TOKEN_LIFETIME', cast=int, default=604800)
 IPHUB_API_KEY = config('IPHUB_API_KEY', default=None) or None

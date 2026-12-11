@@ -25,14 +25,15 @@ const PERMISSION = Object.freeze({
     SKIP_IMMUNITY: 1 << 25,  // Overrides immunity
     RPC_KICK: 1 << 26,
     ASSIGN_TO_SERVER: 1 << 27,  // Assign an infraction to a specific server
-    MANAGE_MAP_ICONS: 1 << 28  // Upload and delete map icons
+    MANAGE_MAP_ICONS: 1 << 28,  // Upload and delete map icons
+    VIEW_IP_LINKS: 1 << 29  // View player <-> IP links
 });
 
 const INFRACTION = Object.freeze({
     SYSTEM: 1 << 0, // Created by SYSTEM
     GLOBAL: 1 << 1, // The ban applies to all servers except those ignoring globals
     PERMANENT: 1 << 3, // The ban does not expire
-    VPN: 1 << 4, // The IP associated with the ban is likely a VPN (Doesn't show up in check by ip)
+    VPN: 1 << 4, // The infraction's IP is likely a VPN (computed from the IP's VPN state, never stored)
     WEB: 1 << 5, // The infraction was created via the web panel (thus has no server associated with it)
     REMOVED: 1 << 6, // The ban was removed by an admin. It still appears, but is not active
     VOICE_BLOCK: 1 << 7, // The player may not speak in game

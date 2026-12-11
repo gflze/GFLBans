@@ -11,6 +11,7 @@ from gflbans.internal.config import IPHUB_API_KEY, MONGO_DB
 from gflbans.internal.constants import GB_VERSION
 from gflbans.internal.database.group import DGroup
 from gflbans.internal.database.infraction import DInfraction
+from gflbans.internal.database.ip import DIPInfo
 from gflbans.internal.database.task import DTask
 from gflbans.internal.flags import INFRACTION_VPN
 from gflbans.internal.log import logger
@@ -107,6 +108,15 @@ async def deprecation_cleanup(app):
         if 'sessions' in await db.list_collection_names():
             await db.drop_collection('sessions')  # Was unused
 
+    if Version(old_version) < Version('1.6.0'):
+        # VPN state moved from infractions to per IP state (ip_info), and is computed for INFRACTION_VPN on output
+        await db.infractions.update_many(
+            {'flags': {'$bitsAnySet': INFRACTION_VPN}}, {'$bit': {'flags': {'and': ~INFRACTION_VPN}}}
+        )
+
+        # Chat logs no longer hold IPs, they are tracked as player <-> IP links instead
+        await db.chat_logs.update_many({'user.ip': {'$exists': True}}, {'$unset': {'user.ip': ''}})
+
     if PERMISSION_DEPRECATIONS > 0:
         async for grp in DGroup.from_query(db, {'privileges': {'$bitsAnySet': PERMISSION_DEPRECATIONS}}):
             grp.privileges &= ~PERMISSION_DEPRECATIONS
@@ -132,72 +142,29 @@ async def deprecation_cleanup(app):
     logger.info(f'Updated from {old_version} to {GB_VERSION} and removed deprecated features.')
 
 
-async def full_vpn_check(app):
-    DATABASE_INFO_KEY = 'gflbans_info'
+async def schedule_ip_vpn_backfill(app, daily_limit: int = 500) -> int:
+    """
+    Schedule a VPN check for every IP in ip_info that was never checked, spread out to stay under the IPHub daily
+    limit (1k/day on the free plan). Meant to be run after bulk importing player <-> IP links.
+    """
     db = app.state.db[MONGO_DB]
-    info_collection = db['version_info']
 
-    version_info = await info_collection.find_one({'_id': DATABASE_INFO_KEY})
+    if not IPHUB_API_KEY or IPHUB_API_KEY == 'APIKEYHERE':
+        logger.warning('Not scheduling IP VPN backfill, no IPHub API key is configured.')
+        return 0
 
-    # Only do a full re-check on infraction IPs being a VPN if it was never done
-    if (
-        version_info is None
-        or version_info.get('vpn_backfill_done', False)
-        or not IPHUB_API_KEY
-        or IPHUB_API_KEY == 'APIKEYHERE'
-    ):
-        return
-
-    version_info = await info_collection.find_one_and_update(
-        {'_id': DATABASE_INFO_KEY},
-        {
-            '$setOnInsert': {'_id': DATABASE_INFO_KEY},
-            '$set': {'vpn_check_shard': shard},
-        },
-        upsert=True,
-        return_document=ReturnDocument.AFTER,
-    )
-
-    await asyncio.sleep(1)
-    version_info = await info_collection.find_one({'_id': DATABASE_INFO_KEY})
-
-    # To only run full_vpn_check once, only 1 shard should be allowed to run it
-    if version_info.get('vpn_check_shard') != shard:
-        return
-
-    DAILY_LIMIT = 500  # 1k is daily limit for free key on IPHub
     now = datetime.now(tz=UTC)
-
-    cursor = db['infractions'].find(
-        {'ip': {'$exists': True, '$ne': None}, 'flags': {'$bitsAllClear': INFRACTION_VPN}},
-        {'_id': 1},
-        sort=[('_id', 1)],
-    )
-
     i = 0
-    async for doc in cursor:
-        inf_id = doc['_id']
 
-        day_offset = i // DAILY_LIMIT
-        slot_in_day = i % DAILY_LIMIT
+    async for doc in db[DIPInfo.__collection__].find({'vpn_checked': None}, {'ip': 1}, sort=[('_id', 1)]):
+        day_offset = i // daily_limit
+        slot_in_day = i % daily_limit
         run_time = now + timedelta(days=day_offset, seconds=slot_in_day * 60)  # 1-min spacing
 
-        task = DTask(
-            run_at=run_time.timestamp(),
-            task_data={'i_id': inf_id},
-            ev_handler='get_vpn_data',
-        )
-        await task.commit(db)
+        await DTask(run_at=run_time.timestamp(), task_data={'ip': doc['ip']}, ev_handler='refresh_ip_vpn').commit(db)
 
         i += 1
 
-    logger.info(f'Scheduled {i} VPN check tasks over {ceil(i / DAILY_LIMIT)} days.')
+    logger.info(f'Scheduled {i} IP VPN check tasks over {ceil(i / daily_limit)} days.')
 
-    # Mark backfill as done
-    await info_collection.update_one(
-        {'_id': DATABASE_INFO_KEY},
-        {
-            '$set': {'vpn_backfill_done': True},
-            '$unset': {'vpn_check_shard': None},
-        },
-    )
+    return i

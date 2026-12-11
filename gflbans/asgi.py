@@ -17,7 +17,7 @@ except ImportError:
     uvloop = None
 
 from gflbans.api import api
-from gflbans.deprecation import deprecation_cleanup, full_vpn_check
+from gflbans.deprecation import deprecation_cleanup
 from gflbans.file import file_router
 from gflbans.internal.config import PRODUCTION, SECRET_KEY
 from gflbans.internal.constants import GB_VERSION
@@ -55,7 +55,6 @@ async def lifespan(app: FastAPI):
         )
 
     await deprecation_cleanup(app)
-    await full_vpn_check(app)
 
     yield
 
